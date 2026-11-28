@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#5b97f2">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Felt">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+<title>Felt</title>
+</head>
+<body>
+<main>
+  <section id="v-log" class="view active">
+    <div class="card scenecard"><div class="scene" id="scene"><div class="txt"><span class="place">Loading…</span></div><div class="ground"></div></div></div>
+    <div id="wxsub" class="wxsub"></div>
+    <div id="banner"></div>
+    <div class="sect"><h3>What am I doing?</h3><div id="acts" class="acts"></div></div>
+    <div class="sect"><h3>Extras <span class="opt">optional</span></h3><div id="expo" class="chips"></div><div id="clo" class="chips"></div></div>
+    <div class="sect"><h3>How does it feel?</h3><div id="feelbtns" class="feelbtns"></div></div>
+  </section>
+
+  <section id="v-hist" class="view"><h2>History</h2><div id="hist"></div></section>
+  <section id="v-ins" class="view"><h2>Stats</h2><div id="ins"></div></section>
+
+  <section id="v-set" class="view">
+    <h2>Settings</h2>
+    <div class="card box"><h3>Location</h3><div id="locinfo" class="muted"></div>
+      <div class="row"><input id="cityq" type="search" placeholder="Pin a city" autocomplete="off"><button id="citygo" class="btn">Find</button></div>
+      <div id="cityres"></div>
+      <button id="usegps" class="btn ghost">Use my GPS location</button></div>
+    <div class="card box"><h3>Saved places</h3><div id="placeinfo" class="muted"></div>
+      <div class="muted small">Within 150 m of a saved place, logs are labelled with its name automatically. Coordinates stay on this phone.</div>
+      <div id="placelist"></div>
+      <div class="chips" id="placechips"><button class="chip" data-n="Home">Home</button><button class="chip" data-n="Work">Work</button><button class="chip" data-n="Gym">Gym</button></div>
+      <div class="row"><input id="pname" type="text" placeholder="Name this spot" maxlength="30"><button id="saveplace" class="btn">Save here</button></div></div>
+    <div class="card box"><h3>Activities</h3><div class="muted small">Rename, reorder or remove. Past logs keep the name they had.</div><div id="actedit"></div>
+      <div class="row"><input id="newact" type="text" placeholder="New activity" maxlength="40"><button id="addact" class="btn">Add</button></div></div>
+    <div class="card box"><h3>Data</h3><div id="datainfo" class="muted"></div>
+      <button id="bk-all" class="btn">Back up (JSON + CSV)</button>
+      <div class="muted small">One tap, both files in the share sheet. Only the JSON can be restored.</div>
+      <button id="exp-ai" class="btn ghost">Export for AI analysis</button>
+      <button id="exp-ai-copy" class="btn ghost">Copy for AI analysis</button>
+      <button id="exp-csv" class="btn ghost">CSV only (share)</button>
+      <button id="exp-copy" class="btn ghost">CSV only (copy)</button>
+      <label class="btn ghost filebtn">Restore from backup (JSON)<input id="restore" type="file" accept=".json,application/json" hidden></label>
+      <button id="retry" class="btn ghost">Fill in missing weather data</button>
+      <button id="wipe" class="btn danger">Delete all logs</button></div>
+    <div class="card box"><h3>About</h3><div class="muted small">Weather: Open-Meteo.com (CC BY 4.0), model data. Station readings, where reachable: Met Éireann (CC BY 4.0), unchecked and in whole degrees. Fonts: Press Start 2P and VT323 (SIL OFL). Pixel art and sprites are original. Everything you log stays on this phone unless you export it. Your location is sent to Open-Meteo to fetch weather. iOS can clear web storage, so back up regularly.</div></div>
+  </section>
+</main>
+
+<div id="feelpanel" class="feelpanel" hidden></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<div id="modal" hidden><div class="panel"><h3 id="mtitle"></h3><textarea id="mtext" readonly></textarea><div class="row"><button id="mcopy" class="btn">Copy</button><button id="mclose" class="btn ghost">Close</button></div></div></div>
+
+<nav id="tabs">
+  <button data-tab="log" class="on">Log</button>
+  <button data-tab="hist">History</button>
+  <button data-tab="ins">Stats</button>
+  <button data-tab="set">Setup</button>
+</nav>
+<script src="sprites.js"></script>
+<script src="art.js"></script>
+<script src="logic.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
