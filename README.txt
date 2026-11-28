@@ -15,6 +15,11 @@ WHAT CHANGED FROM v1
   description, caveats, column dictionary and a compact CSV to paste into an LLM.
 - Fortnightly backup nudge.
 
+v2.1 FIX (Met Éireann): Phoenix Park reports no wind, so wind now comes from the
+next-nearest station (Dublin Airport) and is labelled. Setup has a
+"Test Met Éireann now" button. Cache is felt-shell-v4. Stats has a Model vs station card; the header shows station wind (marked *) when available. Raw station records are
+kept in each log (JSON backup) in case the parsing needs revisiting.
+
 FILES (17 + this README) - upload ALL, flat, no folders
 index.html style.css app.js logic.js art.js sprites.js sw.js
 manifest.webmanifest icon-192.png icon-512.png apple-touch-icon.png

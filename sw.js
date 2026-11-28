@@ -1,4 +1,4 @@
-var CACHE = 'felt-shell-v2';
+var CACHE = 'felt-shell-v4';
 var SHELL = ['./', 'index.html', 'style.css', 'app.js', 'logic.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'sprites.js', 'art.js', 'mythos.png', 'beasts.png', 'ps2p.woff2', 'vt323.woff2'];
 self.addEventListener('install', function (e) { e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(SHELL); }).then(function () { return self.skipWaiting(); })); });
 self.addEventListener('activate', function (e) {

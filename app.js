@@ -65,11 +65,17 @@
     function u(h) { return 'https://previous-runs-api.open-meteo.com/v1/forecast?latitude=' + lat + '&longitude=' + lon + '&hourly=' + h + '&past_days=' + (pastDays || 1) + '&forecast_days=1&wind_speed_unit=kmh&timezone=auto'; }
     return fetchJSON(u(full), 9000).catch(function (e) { if (e.http && e.http < 500) return fetchJSON(u(small), 9000); throw e; });
   }
+  var OBSST = { ok: null, at: 0, msg: '' };
   function getObs(lat, lon, ts) {
-    var s = L.nearestStation(lat, lon, 45);
-    if (!s || Date.now() - ts > 20 * 3600000) return Promise.resolve(null);
-    return cached('obs', s.slug, 8 * 60000, function () { return fetchJSON('https://prodapi.metweb.ie/observations/' + s.slug + '/today', 8000); })
-      .then(function (arr) { var o = L.parseObs(arr, ts, null, s); return o && o.obs_age_min <= 180 ? o : null; });
+    var ss = L.nearestStations(lat, lon, 45, 2);
+    if (!ss.length || Date.now() - ts > 20 * 3600000) return Promise.resolve(null);
+    function one(s) {
+      return cached('obs', s.slug, 8 * 60000, function () { return fetchJSON('https://prodapi.metweb.ie/observations/' + s.slug + '/today', 8000); })
+        .then(function (arr) { var o = L.parseObs(arr, ts, null, s); if (!o || o.obs_age_min > 180) throw new Error('no recent report'); return o; })
+        .then(function (o) { OBSST.ok = true; OBSST.at = Date.now(); OBSST.msg = ''; return o; },
+              function (e) { OBSST.ok = false; OBSST.at = Date.now(); OBSST.msg = (e && e.http ? 'HTTP ' + e.http : e && e.name === 'AbortError' ? 'timed out' : e && e.message === 'no recent report' ? 'no recent report' : 'blocked or offline'); return null; });
+    }
+    return Promise.all(ss.map(one)).then(function (r) { var m = L.mergeObs(r); if (m) { OBSST.ok = true; OBSST.msg = ''; } return m; });
   }
   var C = {};
   function cached(slot, key, maxAge, fn) {
@@ -134,11 +140,15 @@
     }
     var now = Date.now(), pr = L.parseOM(HDR.om, now, now), w = pr.w, d = L.derive(w, p.lat, p.lon, now), fc = L.parsePrev(HDR.prev, now), o = HDR.obs;
     el.innerHTML = '<div class="txt"><div><span class="place">' + pin + '<span>' + esc(p.name) + '</span></span><span class="temp">' + f(w.t, 1) + '°</span><span class="at">feels ' + f(w.at, 1) + '°</span></div>' +
-      '<div class="meta">wind ' + f(w.wind) + (w.gust != null ? '/' + f(w.gust) : '') + ' km/h<br>RH ' + f(w.rh) + '%  dew ' + f(w.td, 0) + '°' + (d.windchill != null ? '<br>chill ' + f(d.windchill, 1) + '°' : '') + (w.precip ? '<br>rain ' + f(w.precip, 1) + ' mm' : '') +
+      '<div class="meta">wind ' + (o && o.obs_wind != null ? f(o.obs_wind) + (o.obs_gust != null ? '/' + f(o.obs_gust) : '') + ' km/h*' : f(w.wind) + (w.gust != null ? '/' + f(w.gust) : '') + ' km/h') + '<br>RH ' + f(w.rh) + '%  dew ' + f(w.td, 0) + '°' + (d.windchill != null ? '<br>chill ' + f(d.windchill, 1) + '°' : '') + (w.precip ? '<br>rain ' + f(w.precip, 1) + ' mm' : '') +
       '<br><button class="rf" id="wxre">refresh ' + esc(pr.hour.slice(11)) + '</button></div></div><div class="ground"></div>' + walkerHTML(w, d);
     var t = [];
     if (fc && fc.fc1_t != null && w.t != null) t.push('Forecast yesterday ' + f(fc.fc1_t, 1) + '° (now ' + sgn(w.t - fc.fc1_t) + ')');
-    if (o && o.obs_t != null) t.push(esc(o.obs_station) + ' ' + f(o.obs_t) + '°, ' + f(o.obs_wind) + ' km/h, ' + o.obs_age_min + ' min ago');
+    if (o && o.obs_t != null) {
+      var dd = w.t != null ? o.obs_t - w.t : null;
+      t.push(esc(o.obs_station) + ' ' + f(o.obs_t) + '°' + (o.obs_wind != null ? ', ' + f(o.obs_wind) + ' km/h' + (o.obs_wind_station ? ' (' + esc(o.obs_wind_station) + ')' : '') : '') + ', ' + o.obs_age_min + ' min ago' + (dd != null && Math.abs(dd) > 2 ? ' · model off ' + sgn(-dd) : ''));
+    }
+    if (o && o.obs_wind != null) t.push('* wind from station');
     sub.innerHTML = t.join('<br>');
     $('wxre').onclick = function () { refreshWx(true); };
     $('walker').onclick = function () { S.cfg.cast = castSet() === 'deity' ? 'beast' : 'deity'; saveCfg(); renderWx(); };
@@ -339,6 +349,33 @@
     pts.forEach(function (q) { var j = ((parseInt(q[2].slice(-3), 36) % 100) / 100 - .5) * .36; s += '<circle cx="' + X(q[0]).toFixed(1) + '" cy="' + Y(q[1] + j).toFixed(1) + '" r="4" fill="var(--dot)" fill-opacity=".75" stroke="var(--sf)" stroke-width="1.5"/>'; });
     return s + '</svg><div class="muted small">x: ' + esc(p.label) + (p.unit ? ' (' + esc(p.unit) + ')' : '') + ' · y: ' + esc(outLabel()) + ' (vertical jitter added so dots don’t overlap)</div>';
   }
+  function pairSVG(pairs, unit) {
+    var W = 340, H = 220, m = { l: 34, r: 10, t: 8, b: 28 }, all = [], i;
+    pairs.forEach(function (q) { all.push(q[0], q[1]); });
+    var lo = Math.floor(Math.min.apply(null, all)), hi = Math.ceil(Math.max.apply(null, all)); if (hi - lo < 2) hi = lo + 2;
+    var X = function (v) { return m.l + (v - lo) / (hi - lo) * (W - m.l - m.r); }, Y = function (v) { return H - m.b - (v - lo) / (hi - lo) * (H - m.t - m.b); };
+    var s = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="Station against model ' + unit + '">';
+    for (i = 0; i <= 4; i++) { var v = lo + (hi - lo) * i / 4; s += '<line class="axis" x1="' + m.l + '" x2="' + (W - m.r) + '" y1="' + Y(v).toFixed(1) + '" y2="' + Y(v).toFixed(1) + '"/><text x="' + (m.l - 6) + '" y="' + (Y(v) + 3).toFixed(1) + '" text-anchor="end">' + v.toFixed(0) + '</text><text x="' + X(v).toFixed(1) + '" y="' + (H - 10) + '" text-anchor="middle">' + v.toFixed(0) + '</text>'; }
+    s += '<line x1="' + X(lo) + '" y1="' + Y(lo) + '" x2="' + X(hi) + '" y2="' + Y(hi) + '" stroke="var(--dot)" stroke-dasharray="4 3" stroke-width="1.5"/>';
+    pairs.forEach(function (q) { s += '<circle cx="' + X(q[0]).toFixed(1) + '" cy="' + Y(q[1]).toFixed(1) + '" r="4" fill="var(--dot)" fill-opacity=".7" stroke="var(--sf)" stroke-width="1.5"/>'; });
+    return s + '</svg>';
+  }
+  function vsStationHTML(all) {
+    var h = '<div class="card"><h3>Model vs station</h3>', T = [], Wd = [];
+    all.forEach(function (l) {
+      var o = l.obs, w = l.wx; if (!o || !w) return;
+      if (o.obs_t != null && w.t != null) T.push([w.t, o.obs_t]);
+      if (o.obs_wind != null && w.wind != null) Wd.push([w.wind, o.obs_wind]);
+    });
+    function line(a, name, unit) {
+      if (a.length < 5) return '<p class="muted small">' + name + ': ' + a.length + ' paired logs so far (needs 5).</p>';
+      var d = a.map(function (q) { return q[1] - q[0]; }), mae = L.mean(d.map(Math.abs));
+      return '<p class="small"><b>' + name + '</b> · ' + a.length + ' logs · station minus model: mean ' + sgn(L.mean(d), 1) + ' ' + unit + ', typical error ' + mae.toFixed(1) + ' ' + unit + '</p>' + pairSVG(a, unit) +
+        '<div class="muted small">x: Open-Meteo model, y: Met Éireann station. Dashed line = perfect agreement.</div>';
+    }
+    h += line(T, 'Air temperature', '°C') + line(Wd, 'Wind', 'km/h');
+    return h + '<div class="muted small">Station temperature is whole degrees, so about ±0.5° of the gap is rounding. The station may be several km away (see the Station column in the export). Wind is only plotted when a station reported it; it may come from a different station than the temperature.</div></div>';
+  }
   function renderIns() {
     var el = $('ins'), all = S.logs.filter(function (l) { return l.wx_status === 'ok'; }), out = outcomeFn(), logs = all.filter(function (l) { return out(l) != null; });
     var nE = all.length, nF = all.filter(function (l) { return l.feel != null; }).length, nX = all.filter(function (l) { return l.expect != null; }).length;
@@ -361,6 +398,7 @@
       (S.outcome === 'expect' ? ' Expectation votes also reflect what you expected, which depends on the season and the forecast you saw, so absolute feel is the cleaner signal.' : '') + '</div></div>';
     var opts = PARAMS.map(function (p) { return '<option value="' + p.key + '"' + (p.key === S.param ? ' selected' : '') + '>' + esc(p.label) + '</option>'; }).join('');
     h += '<div class="card"><h3>Scatter</h3><select id="parsel">' + opts + '</select>' + scatterSVG(logs, PARAMS.filter(function (p) { return p.key === S.param; })[0]) + '</div>';
+    h += vsStationHTML(all);
     // model
     h += '<div class="card" id="modelcard"><h3>Full model</h3>';
     if (logs.length < 50) h += '<p class="muted">Unlocks at 50 logs with this outcome.</p><div class="bar"><i style="width:' + logs.length / 50 * 100 + '%"></i></div><div class="small muted">' + logs.length + ' / 50</div>';
@@ -418,6 +456,10 @@
   function renderData() {
     var n = S.logs.length, c = S.cfg;
     $('datainfo').textContent = n + ' logs on this phone. Last backup: ' + (c.lastBackup ? new Date(c.lastBackup).toLocaleDateString('en-GB') : 'never') + '. Persistent storage: ' + (S.persist === 'granted' ? 'yes' : S.persist === 'denied' ? 'not granted' : 'not requested yet') + '.';
+  }
+  function renderObsInfo() {
+    var el = $('obsinfo'); if (!el) return;
+    el.textContent = OBSST.ok == null ? 'Met Éireann: not tried yet.' : OBSST.ok ? 'Met Éireann: OK' + (HDR.obs ? ' (' + HDR.obs.obs_station + (HDR.obs.obs_wind_station ? ', wind from ' + HDR.obs.obs_wind_station : HDR.obs.obs_wind == null ? ', no wind reported' : '') + ', ' + HDR.obs.obs_age_min + ' min old)' : '') + '.' : 'Met Éireann failed: ' + OBSST.msg + '.';
   }
   function markBackup() { S.cfg.lastBackup = Date.now(); S.cfg.logsAtBackup = S.logs.length; saveCfg(); renderData(); renderBanner(); }
   function showModal(title, text) { $('mtitle').textContent = title; $('mtext').value = text; $('modal').hidden = false; $('mtext').focus(); $('mtext').select(); }
@@ -483,6 +525,11 @@
       rd.readAsText(file); this.value = '';
     };
     $('retry').onclick = function () { backfill(true).then(function (k) { toast(k ? 'Filled ' + k + ' logs' : 'Nothing to fill, or still offline'); }); };
+    $('obstest').onclick = function () {
+      var p = S.place; if (!p) { toast('No location yet'); return; }
+      C.obs = null; $('obsinfo').textContent = 'Testing…';
+      getObs(p.lat, p.lon, Date.now()).catch(function () { return null; }).then(function (o) { HDR.obs = o || HDR.obs; renderObsInfo(); renderWx(); });
+    };
     $('wipe').onclick = function () { if (confirm('Delete ALL logs on this phone? Export first if you want to keep them.') && confirm('Really delete everything?')) { S.logs = []; S.lastLog = null; clearLogs(); renderHist(); renderFeel(); renderData(); renderBanner(); toast('All logs deleted'); } };
     $('mclose').onclick = function () { $('modal').hidden = true; };
     $('mcopy').onclick = function () { copyText($('mtext').value).then(function (ok) { toast(ok ? 'Copied' : 'Select the text and copy it manually'); }); };
@@ -493,7 +540,7 @@
     S.tab = t; renderFeel();
     Array.prototype.forEach.call(document.querySelectorAll('.view'), function (v) { v.classList.toggle('active', v.id === 'v-' + t); });
     Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (b) { b.classList.toggle('on', b.dataset.tab === t); });
-    if (t === 'hist') renderHist(); if (t === 'ins') renderIns(); if (t === 'set') { renderData(); renderLoc(); renderPlaces(); }
+    if (t === 'hist') renderHist(); if (t === 'ins') renderIns(); if (t === 'set') { renderData(); renderObsInfo(); renderLoc(); renderPlaces(); }
     window.scrollTo(0, 0);
   }
 

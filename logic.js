@@ -117,7 +117,7 @@
 
   /* ---------- Met Eireann observations (best effort) ---------- */
   var STATIONS = [
-    ['dublin', 'Dublin Airport', 53.43, -6.25], ['phoenix-park', 'Phoenix Park', 53.36, -6.35], ['casement', 'Casement', 53.30, -6.44], ['dunsany', 'Dunsany', 53.52, -6.57],
+    ['dublin', 'Dublin Airport', 53.4215, -6.2979], ['phoenix-park', 'Phoenix Park', 53.3637, -6.3496], ['casement', 'Casement', 53.3053, -6.4412], ['dunsany', 'Dunsany', 53.5161, -6.6606],
     ['mt-dillon', 'Mt Dillon', 53.39, -8.00], ['gurteen', 'Gurteen', 53.05, -8.05], ['oak-park', 'Oak Park', 52.86, -6.91], ['johnstown-castle', 'Johnstown Castle', 52.29, -6.51],
     ['moore-park', 'Moore Park', 52.16, -8.27], ['roches-point', 'Roches Point', 51.79, -8.25], ['cork', 'Cork Airport', 51.85, -8.49], ['valentia', 'Valentia', 51.94, -10.24],
     ['shannon', 'Shannon Airport', 52.70, -8.92], ['athenry', 'Athenry', 53.29, -8.79], ['knock', 'Knock Airport', 53.91, -8.82], ['newport-furnace', 'Newport', 53.92, -9.55],
@@ -128,35 +128,54 @@
     var x = Math.sin(dl / 2) * Math.sin(dl / 2) + Math.cos(a * p) * Math.cos(c * p) * Math.sin(dn / 2) * Math.sin(dn / 2);
     return 2 * R * Math.asin(Math.sqrt(x));
   }
-  function nearestStation(lat, lon, maxKm) {
-    var best = null, i, d;
-    for (i = 0; i < STATIONS.length; i++) {
-      d = distKm(lat, lon, STATIONS[i][2], STATIONS[i][3]);
-      if (!best || d < best.km) best = { slug: STATIONS[i][0], name: STATIONS[i][1], km: d };
-    }
-    return best && best.km <= (maxKm || 45) ? best : null;
+  function nearestStations(lat, lon, maxKm, n) {
+    return STATIONS.map(function (q) { return { slug: q[0], name: q[1], km: distKm(lat, lon, q[2], q[3]) }; })
+      .filter(function (q) { return q.km <= (maxKm || 45); }).sort(function (a, b) { return a.km - b.km; }).slice(0, n || 2);
   }
+  function nearestStation(lat, lon, maxKm) { return nearestStations(lat, lon, maxKm, 1)[0] || null; }
   function toNum(s) { if (s == null) return null; var x = parseFloat(String(s).trim()); return isFinite(x) ? x : null; }
-  /* Pick the latest report not after tsMs. Report times are treated as UTC (assumption). Wind assumed knots. */
+  /* Met Eireann publishes these as "Local times" (data.gov.ie); unverified for the live API, so raw records are kept. */
+  var OBS_TZ = 'Europe/Dublin';
   function obsKey(r) {
     var d = String(r.date).split('-');
     if (d.length !== 3) return null;
     var day = d[0].length === 4 ? d[0] + '-' + d[1] + '-' + d[2] : d[2] + '-' + d[1] + '-' + d[0];
     return day + 'T' + String(r.reportTime).slice(0, 5);
   }
+  function zonedToUtc(stamp, tz) {                                                                   // wall-clock "YYYY-MM-DDTHH:MM" in tz -> UTC ms
+    var g = Date.parse(stamp + ':00Z'); if (isNaN(g)) return NaN;
+    var u = g + (g - Date.parse(localStamp(g, tz) + ':00Z'));
+    return g + (u - Date.parse(localStamp(u, tz) + ':00Z'));
+  }
+  var RAW_KEYS = ['name', 'date', 'reportTime', 'temperature', 'windSpeed', 'windGust', 'windDirection', 'cardinalWindDirection', 'humidity', 'rainfall', 'pressure'];
   function parseObs(arr, tsMs, tz, st) {
     if (!Array.isArray(arr) || !arr.length) return null;
-    var stamp = new Date(tsMs).toISOString().slice(0, 16), best = null, bestKey = '', i, r, key;
+    tz = tz || OBS_TZ;
+    var tsMin = Math.floor(tsMs / 60000) * 60000, best = null, bestU = -Infinity, i, r, key, u;
     for (i = 0; i < arr.length; i++) {
       r = arr[i]; if (!r || !r.date || !r.reportTime) continue;
       key = obsKey(r); if (!key) continue;
-      if (key <= stamp && key > bestKey) { best = r; bestKey = key; }
+      u = zonedToUtc(key, tz); if (isNaN(u)) continue;
+      if (u <= tsMin && u > bestU) { best = r; bestU = u; }
     }
     if (!best) return null;
-    var ageMin = Math.round((Date.parse(stamp + ':00Z') - Date.parse(bestKey + ':00Z')) / 60000);
     var kt = function (x) { var v = toNum(x); return v == null ? null : r1(v * 1.852); };
-    return { obs_station: st ? st.name : best.name, obs_km: st ? r1(st.km) : null, obs_age_min: ageMin, obs_time: bestKey + 'Z', obs_t: toNum(best.temperature), obs_wind: kt(best.windSpeed),
-      obs_gust: kt(best.windGust), obs_wdir: toNum(best.windDirection), obs_rh: toNum(best.humidity), obs_rain: toNum(best.rainfall), obs_p: toNum(best.pressure) };
+    var wind = kt(best.windSpeed), noDir = String(best.cardinalWindDirection) === '-99' || wind == null, raw = {};
+    RAW_KEYS.forEach(function (k) { if (best[k] != null) raw[k] = best[k]; });
+    return { obs_station: st ? st.name : best.name, obs_km: st ? r1(st.km) : null, obs_age_min: Math.round((tsMin - bestU) / 60000), obs_time: new Date(bestU).toISOString().slice(0, 16) + 'Z',
+      obs_t: toNum(best.temperature), obs_wind: wind, obs_gust: kt(best.windGust), obs_wdir: noDir ? null : toNum(best.windDirection), obs_rh: toNum(best.humidity), obs_rain: toNum(best.rainfall), obs_p: toNum(best.pressure),
+      obs_wind_station: null, obs_raw: raw };
+  }
+  /* list is ordered nearest first. Take the first with a temperature; fill missing wind from the next station that has one. */
+  function mergeObs(list) {
+    var ok = (list || []).filter(function (o) { return o && o.obs_t != null; });
+    if (!ok.length) return null;
+    var o = Object.assign({}, ok[0]), w = null, i;
+    if (o.obs_wind == null) {
+      for (i = 1; i < ok.length; i++) if (ok[i].obs_wind != null) { w = ok[i]; break; }
+      if (w) { o.obs_wind = w.obs_wind; o.obs_gust = w.obs_gust; o.obs_wdir = w.obs_wdir; o.obs_wind_station = w.obs_station; o.obs_wind_km = w.obs_km; o.obs_wind_age_min = w.obs_age_min; }
+    }
+    return o;
   }
 
   /* ---------- statistics ---------- */
@@ -325,12 +344,12 @@
   var CSV_WX = ['t', 'at', 'rh', 'td', 'wind', 'gust', 'wdir', 'pmsl', 'psurf', 'cloud', 'precip', 'rain', 'code', 'is_day', 'sw', 'dir', 'dif', 'uv', 'vis', 't_m3', 'p_m3'];
   var CSV_DER = ['windchill', 'humidex', 'wetbulb', 'dpd', 'abs_hum', 'beaufort', 'wind_ms', 'sun_el', 't_trend3', 'p_trend3', 'at_minus_t'];
   var CSV_FC = ['fc1_t', 'fc1_at', 'fc1_wind', 'fc1_precip', 'fc1_cloud'];
-  var CSV_OBS = ['obs_station', 'obs_km', 'obs_age_min', 'obs_time', 'obs_t', 'obs_wind', 'obs_gust', 'obs_wdir', 'obs_rh', 'obs_rain', 'obs_p'];
+  var CSV_OBS = ['obs_station', 'obs_km', 'obs_age_min', 'obs_time', 'obs_t', 'obs_wind', 'obs_wind_station', 'obs_gust', 'obs_wdir', 'obs_rh', 'obs_rain', 'obs_p'];
   var HEAD_A = ['id', 'ts_utc', 'local_time', 'date', 'year', 'month', 'doy', 'weekday', 'hour', 'tz', 'place', 'place_saved', 'lat', 'lon', 'loc_source', 'activity'];
   var HEAD_B = ['exposure_ord', 'exposure', 'clothing', 'clothing_ord', 'rain_gear', 'feel', 'feel_label', 'expect', 'expect_label', 'wx_status', 'om_source'];
   var FULL_WX = CSV_WX.map(function (k) { return 'om_' + k; }).concat(CSV_DER.map(function (k) { return 'd_' + k; }), CSV_FC, CSV_OBS);
   var COMPACT_WX = ['om_t', 'om_at', 'om_rh', 'om_td', 'om_wind', 'om_gust', 'om_wdir', 'om_pmsl', 'om_cloud', 'om_sw', 'om_uv', 'om_precip', 'd_windchill', 'd_humidex', 'd_wetbulb', 'd_dpd',
-    'd_abs_hum', 'd_sun_el', 'd_t_trend3', 'd_p_trend3', 'fc1_t', 'fc1_at', 'obs_t', 'obs_wind'];
+    'd_abs_hum', 'd_sun_el', 'd_t_trend3', 'd_p_trend3', 'fc1_t', 'fc1_at', 'obs_station', 'obs_t', 'obs_wind', 'obs_rh', 'obs_rain'];
   var COMPACT_B = ['exposure_ord', 'clothing_ord', 'rain_gear', 'feel', 'expect'];
   var COMPACT_A = ['local_time', 'date', 'month', 'weekday', 'hour', 'place', 'activity'];
   function slug(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'x'; }
@@ -378,7 +397,7 @@
     om_sw: 'Shortwave (solar) radiation, W/m2', om_uv: 'UV index', om_precip: 'Precipitation in the hour, mm', d_windchill: 'Wind chill, deg C (Environment Canada formula; blank unless T<=10 C and wind>=4.8 km/h)',
     d_humidex: 'Humidex', d_wetbulb: 'Wet-bulb temperature, deg C (Stull approximation)', d_dpd: 'Air temp minus dew point, deg C', d_abs_hum: 'Absolute humidity, g/m3', d_sun_el: 'Sun elevation, degrees (negative = night)',
     d_t_trend3: 'Air temp now minus 3 h earlier, deg C', d_p_trend3: 'Pressure now minus 3 h earlier, hPa', fc1_t: 'Air temp forecast issued about a day earlier for this hour (Open-Meteo previous runs), deg C',
-    fc1_at: 'Same, feels-like', obs_t: 'Nearest Met Eireann station air temp, whole deg C, if reachable', obs_wind: 'Same station wind, km/h (converted from knots, assumed)'
+    fc1_at: 'Same, feels-like', obs_t: 'Nearest Met Eireann station air temp, whole deg C, if reachable', obs_wind: 'Station wind, km/h (converted from knots, assumed). Phoenix Park reports no wind, so it is taken from the next-nearest station (see obs_wind_station)', obs_wind_station: 'Station the wind came from if different from obs_station, else blank'
   };
   function aiExport(logs, meta) {
     meta = meta || {};
@@ -408,7 +427,7 @@
   var api = {
     CLOTHING: CLOTHING, slug: slug, timeFeatures: timeFeatures, aiExport: aiExport, flatten: flatten, actSlugs: actSlugs, EXPECT: EXPECT, FEEL: FEEL, EXPOSURE: EXPOSURE, label: label, OM_VARS: OM_VARS, OM_REDUCED: OM_REDUCED, OM_MIN: OM_MIN, STATIONS: STATIONS,
     windChill: windChill, humidex: humidex, wetBulb: wetBulb, absHumidity: absHumidity, beaufort: beaufort, sunElevation: sunElevation, derive: derive,
-    localStamp: localStamp, parseOM: parseOM, parsePrev: parsePrev, nearestStation: nearestStation, parseObs: parseObs, distKm: distKm,
+    localStamp: localStamp, parseOM: parseOM, parsePrev: parsePrev, nearestStation: nearestStation, nearestStations: nearestStations, mergeObs: mergeObs, zonedToUtc: zonedToUtc, parseObs: parseObs, distKm: distKm,
     mean: mean, sd: sd, quantile: quantile, ranks: ranks, pearson: pearson, spearman: spearman, spearmanCI: spearmanCI, rng: rng, clusterResample: clusterResample,
     ordFit: ordFit, ordProbs: ordProbs, ordLogLoss: ordLogLoss, design: design, ordinalReport: ordinalReport, logsToCSV: logsToCSV, DAY: DAY
   };
